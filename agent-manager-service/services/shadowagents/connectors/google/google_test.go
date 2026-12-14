@@ -397,6 +397,40 @@ func TestScanSettings(t *testing.T) {
 	})
 }
 
+// The include-global/multi-region checkbox adds locations the user never typed in. A project
+// that does not serve one of them answers 403 or 404, and that used to be recorded as a failure
+// of the whole listing, so a scan that found agents looked broken. Those locations are now
+// noted as not available, the way automatic location discovery already treats them.
+func TestScanAutoAddedLocationsNotAvailable(t *testing.T) {
+	f := newFakeGoogle(t)
+	notFound := serveError(http.StatusNotFound, "error_404.json")
+	empty := func(w http.ResponseWriter, _ *http.Request) {
+		serveJSON(w, `{}`)
+	}
+	onlyUsCentral1 := func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/locations/us-central1/") {
+			empty(w, r)
+			return
+		}
+		notFound(w, r)
+	}
+	f.setOverride("engines", onlyUsCentral1)
+	f.setOverride("agents", onlyUsCentral1)
+
+	c := newTestConnector(f)
+	conn := f.conn(t)
+	conn.Config.Locations = []string{"us-central1"}
+	conn.Config.IncludeGlobalAndMultiRegion = true
+	res := c.Scan(context.Background(), conn)
+
+	for _, call := range []string{callEngines, callAgents} {
+		r := callResult(t, res, call)
+		assert.Equal(t, models.ShadowCallOK, r.Outcome, "%s: %s", call, r.Message)
+		assert.Contains(t, r.Message, "not available to this project",
+			"%s must name the locations it left out", call)
+	}
+}
+
 func TestScanEmptyProjectRaisesNothing(t *testing.T) {
 	f := newFakeGoogle(t)
 	for _, route := range []string{"engines", "agents"} {

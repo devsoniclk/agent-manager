@@ -134,6 +134,11 @@ type settings struct {
 	projects          []string
 	runtimeLocations  []string
 	registryLocations []string
+	// autoAdded holds the locations the include-global/multi-region checkbox
+	// adds and the user did not type in. A project that does not serve one of
+	// them answers 403 or 404, which says nothing about the locations the user
+	// asked for.
+	autoAdded map[string]bool
 }
 
 // readSettings validates the projects and locations. Invalid values are
@@ -171,6 +176,16 @@ func readSettings(conn sa.Connection) (settings, []string) {
 		st.registryLocations = append(st.registryLocations, l)
 	}
 	if conn.Config.IncludeGlobalAndMultiRegion {
+		typed := map[string]bool{}
+		for _, l := range locs {
+			typed[l] = true
+		}
+		st.autoAdded = map[string]bool{}
+		for _, l := range append([]string{globalLocation}, multiRegions...) {
+			if !typed[l] {
+				st.autoAdded[l] = true
+			}
+		}
 		st.runtimeLocations = dedupe(append(st.runtimeLocations, multiRegions...))
 		st.registryLocations = dedupe(append(st.registryLocations, append([]string{globalLocation}, multiRegions...)...))
 	}

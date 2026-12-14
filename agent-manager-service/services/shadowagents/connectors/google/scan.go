@@ -56,8 +56,21 @@ type scanner struct {
 	// tolerant is set while listing found locations: a location that is not
 	// available to the project (403 or 404) is noted in unavailable, by
 	// call, with the first such error, instead of failing the call.
-	tolerant    bool
-	location    string
+	tolerant bool
+	// autoAdded holds the locations the connection's include-global and
+	// multi-region checkbox added rather than the user typing them.
+	autoAdded map[string]bool
+	// autoUnavailable holds the auto-added locations a call could not read (403 or
+	// 404), by call, with the first such error. They count as left out only when the
+	// same call read another location; when nothing could be read, they are failed
+	// scopes like any other.
+	autoUnavailable map[string][]string
+	autoFirstErr    map[string]error
+	// ok is set for a call that read at least one location.
+	ok       map[string]bool
+	location string
+	// unavailable holds the locations a tolerant call (automatic location
+	// discovery) could not read, and firstErr the first error it saw.
 	unavailable map[string][]string
 	firstErr    map[string]error
 }
@@ -80,6 +93,7 @@ func (c *Connector) Scan(ctx context.Context, conn sa.Connection) *sa.Result {
 		c: c, conn: conn, calls: sa.NewCallsFor(ctx), findings: sa.NewFindings(),
 		aliases: map[string]map[string]bool{}, recorded: map[string]bool{}, deferredSkips: map[string]string{},
 		builtins: map[string]string{}, unavailable: map[string][]string{}, firstErr: map[string]error{},
+		autoUnavailable: map[string][]string{}, autoFirstErr: map[string]error{}, ok: map[string]bool{},
 	}
 	st, problems := readSettings(conn)
 	if len(problems) > 0 {
@@ -110,6 +124,7 @@ func (c *Connector) Scan(ctx context.Context, conn sa.Connection) *sa.Result {
 		}
 	}
 	s.tolerant = st.discover
+	s.autoAdded = st.autoAdded
 	// Engines first: registry agents are merged into the engines they run
 	// on. With Agent Runtime unticked, every registry agent is its own agent.
 	if runtime {
@@ -136,6 +151,26 @@ func (c *Connector) Scan(ctx context.Context, conn sa.Connection) *sa.Result {
 }
 
 func (s *scanner) result() *sa.Result {
+	// A location the connection added itself is left out only when the same call read
+	// another one. When nothing could be read, the scan failed for the real scopes too and
+	// these count as failed scopes, so the count of failures is not understated.
+	for _, call := range []string{callEngines, callAgents} {
+		locs := s.autoUnavailable[call]
+		if len(locs) == 0 {
+			continue
+		}
+		if s.ok[call] {
+			s.unavailable[call] = append(s.unavailable[call], locs...)
+			if s.firstErr[call] == nil {
+				s.firstErr[call] = s.autoFirstErr[call]
+			}
+			continue
+		}
+		for _, l := range locs {
+			s.location = l
+			s.calls.Record(call, 0, s.autoFirstErr[call])
+		}
+	}
 	for _, call := range []string{callEngines, callAgents} {
 		locs := s.unavailable[call]
 		if len(locs) == 0 {
@@ -190,17 +225,29 @@ func (s *scanner) result() *sa.Result {
 // record records one scope of a call. An authentication failure stops the
 // rest of the scan: the token is shared by every call.
 func (s *scanner) record(call string, items int, err error) {
-	if s.tolerant && err != nil && s.location != "" {
+	if err != nil && s.location != "" {
 		if o := sa.OutcomeOf(err); o == models.ShadowCallNotFound || o == models.ShadowCallPermissionDenied {
-			s.unavailable[call] = append(s.unavailable[call], s.location)
-			if s.firstErr[call] == nil {
-				s.firstErr[call] = err
+			if s.tolerant {
+				s.unavailable[call] = append(s.unavailable[call], s.location)
+				if s.firstErr[call] == nil {
+					s.firstErr[call] = err
+				}
+				return
 			}
-			return
+			if s.autoAdded[s.location] {
+				s.autoUnavailable[call] = append(s.autoUnavailable[call], s.location)
+				if s.autoFirstErr[call] == nil {
+					s.autoFirstErr[call] = err
+				}
+				return
+			}
 		}
 	}
 	s.calls.Record(call, items, err)
 	s.recorded[call] = true
+	if err == nil {
+		s.ok[call] = true
+	}
 	if sa.OutcomeOf(err) == models.ShadowCallAuthFailed {
 		s.authFailed = true
 	}
