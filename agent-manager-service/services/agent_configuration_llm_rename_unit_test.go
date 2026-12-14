@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"github.com/wso2/agent-manager/agent-manager-service/clients/clientmocks"
 	"github.com/wso2/agent-manager/agent-manager-service/clients/openchoreosvc/client"
@@ -155,4 +157,28 @@ func TestApplyRenamedLLMEnvVars_ReportsNothingWhenEveryEnvironmentIsUpdated(t *t
 	f := newLLMRenameFixture(t, nil)
 
 	assert.Empty(t, f.renameToGitHubLLMURL())
+}
+
+// A rename that could not be applied puts the stored names back. The configuration and the
+// deployment then say the same thing again, and the caller's retry runs the rename instead of
+// finding that the stored names already match and doing nothing.
+func TestRevertEnvVariableNames_PutsTheStoredNamesBack(t *testing.T) {
+	f := newLLMRenameFixture(t, nil)
+
+	database, err := gorm.Open(postgres.New(postgres.Config{Conn: &noopTxPool{}}), &gorm.Config{DisableAutomaticPing: true})
+	require.NoError(t, err)
+	f.svc.db = database
+
+	var written map[string]string
+	f.svc.envVariableRepo = &repomocks.AgentEnvConfigVariableRepositoryMock{
+		UpdateVariableNamesFunc: func(_ context.Context, _ *gorm.DB, _ uuid.UUID, keyNameMap map[string]string) error {
+			written = keyNameMap
+			return nil
+		},
+	}
+
+	f.svc.revertEnvVariableNames(context.Background(), f.config.UUID, map[string]string{"url": "GITHUB_LLM_URL"})
+
+	assert.Equal(t, map[string]string{"url": "GITHUB_LLM_URL"}, written,
+		"the pre-rename names are written back so a retry applies the rename")
 }
