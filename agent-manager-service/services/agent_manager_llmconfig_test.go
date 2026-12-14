@@ -24,24 +24,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wso2/agent-manager/agent-manager-service/clients/openchoreosvc/client"
+	"github.com/wso2/agent-manager/agent-manager-service/middleware/jwtassertion"
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/spec"
 )
 
-// spyConfigService records the request passed to Create and stubs the LLM env var resolver.
-// Only Create and BuildSystemManagedEnvVarsFromConfig are exercised; the embedded interface
-// satisfies the rest (and panics if any other method is called).
+// spyConfigService records the request and the creator passed to Create and stubs the LLM env
+// var resolver. Only Create and BuildSystemManagedEnvVarsFromConfig are exercised; the embedded
+// interface satisfies the rest (and panics if any other method is called).
 type spyConfigService struct {
 	AgentConfigurationService
 	lastReq        models.CreateAgentModelConfigRequest
+	lastCreatedBy  string
 	systemEnvVars  []client.EnvVar
 	systemEnvVarsE error
 }
 
 func (s *spyConfigService) Create(_ context.Context, _, _, _ string,
-	req models.CreateAgentModelConfigRequest, _ string,
+	req models.CreateAgentModelConfigRequest, createdBy string,
 ) (*models.AgentModelConfigResponse, error) {
 	s.lastReq = req
+	s.lastCreatedBy = createdBy
 	return &models.AgentModelConfigResponse{}, nil
 }
 
@@ -69,6 +72,32 @@ func TestCreateAgentLLMConfigs_KeysUnderFirstEnv(t *testing.T) {
 	got, ok := spy.lastReq.EnvMappings["Development"]
 	require.True(t, ok, "config must be keyed under firstEnv")
 	require.Equal(t, "openai", got.ProviderName)
+}
+
+// Agent creation is the user's own action, so the configurations it creates belong to the
+// caller. created_by is written once, at create time, and every listing and GET shows that
+// value from then on, so a literal here misattributes the configurations for good.
+func TestCreateAgentConfigs_AttributeTheCaller(t *testing.T) {
+	ctx := jwtassertion.ContextWithTokenClaims(context.Background(), &jwtassertion.TokenClaims{Sub: "user-1"})
+
+	llmSpy := &spyConfigService{}
+	llmSvc := &agentManagerService{agentConfigurationService: llmSpy}
+	require.NoError(t, llmSvc.createAgentLLMConfigs(ctx, "org", "proj", "Development",
+		&spec.CreateAgentRequest{Name: "my-agent", ModelConfig: []spec.ModelConfigRequest{{ProviderName: "openai"}}}))
+	require.Equal(t, "user-1", llmSpy.lastCreatedBy, "an LLM config created with an agent belongs to the caller")
+
+	mcpSpy := &spyConfigService{}
+	mcpSvc := &agentManagerService{agentConfigurationService: mcpSpy}
+	require.NoError(t, mcpSvc.createAgentMCPConfigs(ctx, "org", "proj", []string{"Development"},
+		&spec.CreateAgentRequest{Name: "my-agent", McpConfig: []spec.MCPConfigRequest{{ProxyName: "booking"}}}))
+	require.Equal(t, "user-1", mcpSpy.lastCreatedBy, "an MCP config created with an agent belongs to the caller")
+
+	// A system client has no user behind it, and still gets a marker rather than an empty column.
+	systemSpy := &spyConfigService{}
+	systemSvc := &agentManagerService{agentConfigurationService: systemSpy}
+	require.NoError(t, systemSvc.createAgentLLMConfigs(context.Background(), "org", "proj", "Development",
+		&spec.CreateAgentRequest{Name: "my-agent", ModelConfig: []spec.ModelConfigRequest{{ProviderName: "openai"}}}))
+	require.Equal(t, "system", systemSpy.lastCreatedBy, "a call with no user behind it keeps the marker")
 }
 
 // An MCP connection is environment-agnostic — the same proxy backs every environment — so

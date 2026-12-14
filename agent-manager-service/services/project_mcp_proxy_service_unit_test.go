@@ -28,6 +28,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wso2/agent-manager/agent-manager-service/clients/clientmocks"
+	"github.com/wso2/agent-manager/agent-manager-service/middleware/jwtassertion"
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories/repomocks"
@@ -337,6 +338,25 @@ func TestUpsertCreateOnly(t *testing.T) {
 	assert.Zero(t, f.updateCalls)
 	assert.Equal(t, "Docs MCP", f.proxies["docs"].Configuration.Name)
 	assert.Equal(t, publicMCPURL, f.proxies["docs"].Configuration.Upstream.Main.URL)
+}
+
+// A project proxy belongs to the user who asked for it, not to the platform: created_by is
+// written once, at create time, and every listing and GET shows that value from then on.
+func TestUpsertRecordsTheCallerAsCreator(t *testing.T) {
+	f := newProjectProxyFixture(t)
+	ctx := jwtassertion.ContextWithTokenClaims(context.Background(), &jwtassertion.TokenClaims{Sub: "user-1"})
+
+	_, created, err := f.svc.UpsertWithCreateCheck(ctx, testOrg, testProjName, testProjA, "docs", urlReq(), true, true)
+	require.NoError(t, err)
+	require.True(t, created)
+	assert.Equal(t, "user-1", f.proxies["docs"].CreatedBy)
+
+	// A call with no user behind it keeps the marker rather than an empty column.
+	systemFixture := newProjectProxyFixture(t)
+	_, _, err = systemFixture.svc.UpsertWithCreateCheck(context.Background(), testOrg, testProjName, testProjA,
+		"docs", urlReq(), true, true)
+	require.NoError(t, err)
+	assert.Equal(t, "system", systemFixture.proxies["docs"].CreatedBy)
 }
 
 func TestUpsertValidation(t *testing.T) {

@@ -39,9 +39,6 @@ import (
 
 const (
 	defaultProjectMCPProxyVersion = "v1"
-	// projectMCPProxyCreatedBy is the creator recorded for proxies published through the
-	// project routes, matching the org create path.
-	projectMCPProxyCreatedBy = "system"
 )
 
 // ProjectMCPProxyService manages MCP proxies owned by a project. It reuses
@@ -471,7 +468,7 @@ func (s *ProjectMCPProxyService) create(
 	ctxPath := d.context
 	proxy := &models.MCPProxy{
 		Description: d.description,
-		CreatedBy:   projectMCPProxyCreatedBy,
+		CreatedBy:   createdByFor(ctx),
 		Status:      models.StatusCreated,
 		Configuration: models.MCPProxyConfig{
 			Name:        d.name,

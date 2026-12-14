@@ -3152,7 +3152,7 @@ func (s *agentManagerService) createAgentLLMConfigs(
 			},
 			EnvironmentVariables: convertEnvVars(mc.EnvironmentVariables),
 		}
-		if _, err := s.agentConfigurationService.Create(ctx, ouID, projectName, req.Name, createReq, "system"); err != nil {
+		if _, err := s.agentConfigurationService.Create(ctx, ouID, projectName, req.Name, createReq, createdByFor(ctx)); err != nil {
 			return fmt.Errorf("failed to create LLM configuration %d: %w", i+1, err)
 		}
 	}
@@ -3191,7 +3191,7 @@ func (s *agentManagerService) createAgentMCPConfigs(
 			// environment must not roll back the whole agent; see createMCPConfig.
 			DeferUnbindableMCPEnvs: true,
 		}
-		if _, err := s.agentConfigurationService.Create(ctx, ouID, projectName, req.Name, createReq, "system"); err != nil {
+		if _, err := s.agentConfigurationService.Create(ctx, ouID, projectName, req.Name, createReq, createdByFor(ctx)); err != nil {
 			return fmt.Errorf("failed to create MCP configuration %d: %w", i+1, err)
 		}
 	}
