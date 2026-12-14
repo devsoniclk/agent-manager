@@ -89,7 +89,7 @@ func (c *mcpProxyController) CreateMCPProxy(w http.ResponseWriter, r *http.Reque
 	// signal that the caller probed the server before registering it.
 	growthanalytics.SetDimension(ctx, "probed_first", mcpProxyWasProbedFirst(req.Endpoints))
 
-	resp, err := c.mcpProxyService.Create(ctx, ouID, "system", &req)
+	resp, err := c.mcpProxyService.Create(ctx, ouID, callerSubject(ctx), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, utils.ErrContextInUse):

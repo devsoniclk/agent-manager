@@ -131,7 +131,7 @@ func (c *llmController) CreateLLMProviderTemplate(w http.ResponseWriter, r *http
 	// Convert spec request to model
 	template := utils.ConvertSpecToModelLLMProviderTemplate(&req, ouID)
 
-	created, err := c.templateService.Create(ouID, "system", template)
+	created, err := c.templateService.Create(ouID, callerSubject(ctx), template)
 	if err != nil {
 		switch {
 		case errors.Is(err, utils.ErrSystemTemplateOverride):
@@ -375,7 +375,7 @@ func (c *llmController) CreateLLMProvider(w http.ResponseWriter, r *http.Request
 	// Check if gateways list is present and not empty
 	if len(req.Gateways) > 0 {
 		log.Info("CreateLLMProvider: creating and deploying provider to gateways", "ouID", ouID, "gatewayCount", len(req.Gateways))
-		resp, err := c.providerService.CreateAndDeploy(ctx, ouID, "system", provider, req.Gateways, c.deploymentService)
+		resp, err := c.providerService.CreateAndDeploy(ctx, ouID, callerSubject(ctx), provider, req.Gateways, c.deploymentService)
 		if err != nil {
 			writeCreateLLMProviderError(w, r, ouID, req.Template, provider.Configuration.Name, provider.Configuration.Handle, err)
 			return
@@ -396,7 +396,7 @@ func (c *llmController) CreateLLMProvider(w http.ResponseWriter, r *http.Request
 	} else {
 		log.Info("CreateLLMProvider: creating provider without deployment", "ouID", ouID)
 		var err error
-		created, err = c.providerService.Create(ctx, ouID, "system", provider)
+		created, err = c.providerService.Create(ctx, ouID, callerSubject(ctx), provider)
 		if err != nil {
 			writeCreateLLMProviderError(w, r, ouID, req.Template, provider.Configuration.Name, provider.Configuration.Handle, err)
 			return
@@ -881,7 +881,7 @@ func (c *llmController) CreateLLMProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, err := c.proxyService.Create(ctx, ouID, "system", proxy)
+	created, err := c.proxyService.Create(ctx, ouID, callerSubject(ctx), proxy)
 	if err != nil {
 		switch {
 		case errors.Is(err, utils.ErrLLMProxyExists):

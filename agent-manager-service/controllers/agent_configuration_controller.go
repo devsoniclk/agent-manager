@@ -17,7 +17,6 @@
 package controllers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +28,6 @@ import (
 
 	"github.com/wso2/agent-manager/agent-manager-service/audit"
 	"github.com/wso2/agent-manager/agent-manager-service/middleware"
-	"github.com/wso2/agent-manager/agent-manager-service/middleware/jwtassertion"
 	"github.com/wso2/agent-manager/agent-manager-service/middleware/logger"
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/services"
@@ -1218,14 +1216,4 @@ func (c *agentConfigurationController) RevokeLLMConfigAPIKey(w http.ResponseWrit
 	}
 	attempt.Complete(ctx, nil)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// callerSubject returns the acting user's token subject for created_by
-// attribution, falling back to a marker when there is no user behind the call
-// (a system client) rather than to a literal that would misattribute the change.
-func callerSubject(ctx context.Context) string {
-	if sub := jwtassertion.CallerSubject(ctx); sub != "" {
-		return sub
-	}
-	return "system"
 }
