@@ -73,7 +73,7 @@ func WithAudit(recorder audit.Recorder, meta audit.RouteMeta) func(http.HandlerF
 					rec.setStatus(http.StatusInternalServerError)
 				}
 
-				emitEnvelope(ctx, recorder, meta, rec, scope, start)
+				emitEnvelope(ctx, r, recorder, meta, rec, scope, start)
 
 				if panicked != nil {
 					panic(panicked)
@@ -114,6 +114,7 @@ func WithAuditRecorder(recorder audit.Recorder, surface audit.Surface) func(http
 // described this request.
 func emitEnvelope(
 	ctx context.Context,
+	r *http.Request,
 	recorder audit.Recorder,
 	meta audit.RouteMeta,
 	rec *responseRecorder,
@@ -136,14 +137,37 @@ func emitEnvelope(
 		return
 	}
 
-	e := audit.BuildEvent(
-		ctx, meta.Action,
+	opts := []audit.Option{
 		audit.Status(rec.Status()),
 		audit.RequiredPermissions(meta.Perms...),
 		audit.Detail("envelope", true),
-	)
+	}
+	// The route says which handler ran; the path parameters say which resource it acted on.
+	// Without them two edits to different resources read the same in the trail.
+	if params := pathParamDetails(r, meta); len(params) > 0 {
+		opts = append(opts, audit.Detail("pathParams", params))
+	}
+	e := audit.BuildEvent(ctx, meta.Action, opts...)
 	e.DurationMs = time.Since(start).Milliseconds()
 	recorder.Record(ctx, e)
+}
+
+// pathParamDetails names each path parameter the route declares together with the value this
+// request carried, so a record can be tied to the resource it changed. A parameter the pattern
+// declares but the request did not carry is left out rather than recorded empty.
+func pathParamDetails(r *http.Request, meta audit.RouteMeta) []string {
+	if len(meta.Params) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(meta.Params))
+	for _, name := range meta.Params {
+		value := r.PathValue(name)
+		if value == "" {
+			continue
+		}
+		out = append(out, name+"="+value)
+	}
+	return out
 }
 
 // routeCoalescer bounds how often a polled route is recorded per caller.

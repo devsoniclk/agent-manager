@@ -63,6 +63,32 @@ func mutatingMeta(t *testing.T) audit.RouteMeta {
 	return audit.NewRouteMeta(pattern, audit.ExtractPathParams(pattern), []rbac.Permission{rbac.ProjectCreate})
 }
 
+// A record that names only the route cannot tell two edits of different resources apart. The
+// path parameters the route declares say which one this request touched.
+func TestAuditMiddlewareRecordsThePathParameters(t *testing.T) {
+	rec := &captureRecorder{}
+	meta := mutatingMeta(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc(meta.Pattern, WithAudit(rec, meta)(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orgs/acme/projects", nil))
+
+	if len(rec.events) != 1 {
+		t.Fatalf("recorded %d events, want 1", len(rec.events))
+	}
+	got, ok := rec.events[0].Details["pathParams"].([]string)
+	if !ok {
+		t.Fatalf("details carry no pathParams: %+v", rec.events[0].Details)
+	}
+	want := []string{"orgName=acme"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Errorf("pathParams = %v, want %v", got, want)
+	}
+}
+
 func TestAuditMiddlewareRecordsSuccess(t *testing.T) {
 	rec, _ := serveAudited(t, mutatingMeta(t), func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
