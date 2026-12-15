@@ -68,22 +68,38 @@ func runList(ctx context.Context, o *ListOptions) error {
 		return render.Error(o.IO, o.Scope, err)
 	}
 
-	// TODO: paginate
-	resp, err := client.ListProjectsWithResponse(ctx, o.Org, &amsvc.ListProjectsParams{})
-	if err != nil {
-		return render.Error(o.IO, o.Scope, clierr.Newf(clierr.Transport, "%v", err))
-	}
-	if resp.JSON200 == nil {
-		return render.Error(o.IO, o.Scope, cmdutil.ErrorFromServer(resp.HTTPResponse, cmdutil.FirstNonNil(resp.JSON400, resp.JSON404, resp.JSON500)))
+	// The API accepts at most 50 entries per page.
+	limit := 50
+	items := make([]amsvc.ProjectListItem, 0)
+	for {
+		offset := len(items)
+		resp, err := client.ListProjectsWithResponse(ctx, o.Org, &amsvc.ListProjectsParams{Limit: &limit, Offset: &offset})
+		if err != nil {
+			return render.Error(o.IO, o.Scope, clierr.Newf(clierr.Transport, "%v", err))
+		}
+		if resp.JSON200 == nil {
+			return render.Error(o.IO, o.Scope, cmdutil.ErrorFromServer(resp.HTTPResponse, cmdutil.FirstNonNil(resp.JSON400, resp.JSON404, resp.JSON500)))
+		}
+		page := resp.JSON200
+		if len(page.Projects) == 0 && offset < page.Total {
+			return render.Error(o.IO, o.Scope, clierr.Newf(clierr.Internal,
+				"list projects: empty page at offset %d (server reports %d results)", offset, page.Total))
+		}
+		items = append(items, page.Projects...)
+		if len(items) >= page.Total {
+			break
+		}
 	}
 
 	if o.IO.JSON {
-		return render.JSONSuccess(o.IO, o.Scope, resp.JSON200)
+		return render.JSONSuccess(o.IO, o.Scope, &amsvc.ProjectListResponse{
+			Limit: len(items), Total: len(items), Projects: items,
+		})
 	}
 
 	tp := tableprinter.New(o.IO, "name", "display name", "created")
 	cs := o.IO.ColorScheme()
-	for _, p := range resp.JSON200.Projects {
+	for _, p := range items {
 		tp.AddField(p.Name, tableprinter.WithColor(cs.Bold))
 		tp.AddField(p.DisplayName)
 		tp.AddField(p.CreatedAt.Format("2006-01-02"), tableprinter.WithColor(cs.Gray))

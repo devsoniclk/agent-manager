@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	amsvc "github.com/wso2/agent-manager/cli/pkg/clients/amsvc/gen"
@@ -148,5 +150,49 @@ func TestList_NoInstance(t *testing.T) {
 	errBody := env["error"].(map[string]any)
 	if errBody["code"] != clierr.NoInstance {
 		t.Errorf("code = %v, want %s", errBody["code"], clierr.NoInstance)
+	}
+}
+
+func TestList_TraversesEveryPage(t *testing.T) {
+	io, out := newTestIO()
+	cfgFn := func() (*config.Config, error) { return &config.Config{CurrentInstance: "prod"}, nil }
+	const total = 52
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/orgs" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil || limit < 1 || limit > 50 {
+			limit = 10 // default documented by the API
+		}
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		items := make([]amsvc.OrganizationListItem, 0)
+		for i := offset; i < min(offset+limit, total); i++ {
+			items = append(items, amsvc.OrganizationListItem{Name: fmt.Sprintf("item-%02d", i)})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(amsvc.OrganizationListResponse{
+			Limit: limit, Offset: offset, Total: total, Organizations: items,
+		}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	defer server.Close()
+	clientFn := func(context.Context) (*amsvc.ClientWithResponses, error) {
+		return amsvc.NewClientWithResponses(server.URL)
+	}
+	if err := runList(context.Background(), &ListOptions{IO: io, Config: cfgFn, Client: clientFn}); err != nil {
+		t.Fatal(err)
+	}
+	env := decodeEnvelope(t, out.String())
+	data := env["data"].(map[string]any)
+	items := data["organizations"].([]any)
+	if len(items) != total {
+		t.Fatalf("got %d entries, want %d", len(items), total)
+	}
+	for i, item := range items {
+		if got, want := item.(map[string]any)["name"], fmt.Sprintf("item-%02d", i); got != want {
+			t.Fatalf("entry %d = %v, want %q", i, got, want)
+		}
 	}
 }

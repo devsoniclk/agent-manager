@@ -18,7 +18,11 @@ package project
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	amsvc "github.com/wso2/agent-manager/cli/pkg/clients/amsvc/gen"
@@ -75,5 +79,48 @@ func TestList_ServerError(t *testing.T) {
 	errBody := env["error"].(map[string]any)
 	if errBody["code"] != "INTERNAL" {
 		t.Errorf("code = %v, want INTERNAL", errBody["code"])
+	}
+}
+
+func TestList_TraversesEveryPage(t *testing.T) {
+	io, out, _ := newTestIO(true)
+	const total = 52
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/orgs/acme/projects" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil || limit < 1 || limit > 50 {
+			limit = 10 // default documented by the API
+		}
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		items := make([]amsvc.ProjectListItem, 0)
+		for i := offset; i < min(offset+limit, total); i++ {
+			items = append(items, amsvc.ProjectListItem{Name: fmt.Sprintf("item-%02d", i)})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(amsvc.ProjectListResponse{
+			Limit: limit, Offset: offset, Total: total, Projects: items,
+		}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	defer server.Close()
+	clientFn := func(context.Context) (*amsvc.ClientWithResponses, error) {
+		return amsvc.NewClientWithResponses(server.URL)
+	}
+	if err := runList(context.Background(), &ListOptions{IO: io, Client: clientFn, Org: "acme", Scope: baseScope()}); err != nil {
+		t.Fatal(err)
+	}
+	env := decodeEnvelope(t, out.String())
+	data := env["data"].(map[string]any)
+	items := data["projects"].([]any)
+	if len(items) != total {
+		t.Fatalf("got %d entries, want %d", len(items), total)
+	}
+	for i, item := range items {
+		if got, want := item.(map[string]any)["name"], fmt.Sprintf("item-%02d", i); got != want {
+			t.Fatalf("entry %d = %v, want %q", i, got, want)
+		}
 	}
 }
